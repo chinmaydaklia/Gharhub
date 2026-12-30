@@ -8,12 +8,13 @@ import { fakeGoogle } from './fake-google.mjs';
 const root = fileURLToPath(new URL('../public/', import.meta.url));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 
-export function start(port = 0, google = fakeGoogle()) {
+export function start(port = 0, google = fakeGoogle(), options = {}) {
   const server = createServer(async (req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (req.method === 'POST' && path === '/exec') {
       let body = '';
       for await (const chunk of req) body += chunk;
+      if (options.refuse?.(body)) return req.socket.destroy();
       return res.end(JSON.stringify(google.post(body)));
     }
     try {

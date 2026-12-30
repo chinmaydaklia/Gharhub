@@ -6,7 +6,10 @@ import { start } from '../tools/dev-server.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const shots = process.env.SHOTS;
-const { url, server, google } = await start();
+// The browser's own offline switch can let a request slip out around a reload, so
+// the server also refuses phone B's (Vikram's) entries while it is meant to be offline.
+let cutOff = false;
+const { url, server, google } = await start(0, undefined, { refuse: (body) => cutOff && body.includes('Vikram') });
 const browser = await chromium.launch();
 const errors = [];
 
@@ -16,7 +19,7 @@ async function phone(options = {}) {
   page.setDefaultTimeout(8000);
   page.on('dialog', (d) => d.accept());
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED/.test(m.text())) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_EMPTY_RESPONSE|ERR_CONNECTION/.test(m.text())) errors.push(m.text()); });
   page.context = () => context;
   return page;
 }
@@ -139,8 +142,7 @@ try {
   await step('offline: opens, saves, reopens, then catches up', async () => {
     await b.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
     await b.reload(); // from here the kept copy is in charge
-    // setOffline alone can let a request slip out during a reload, so block the Sheet too.
-    await b.context().route('**/exec', (r) => r.abort('internetdisconnected'));
+    cutOff = true;
     await b.context().setOffline(true);
     await b.reload();
     await b.getByText('Offline').first().waitFor();
@@ -157,7 +159,7 @@ try {
     await refresh(a);
     await go(a, 'lists');
     await a.getByText('Nothing to buy.').waitFor();
-    await b.context().unroute('**/exec');
+    cutOff = false;
     await b.context().setOffline(false);
     await synced(b);
     await refresh(a);
