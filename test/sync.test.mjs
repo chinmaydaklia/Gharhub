@@ -120,9 +120,18 @@ test('invite links carry the address and code, and refuse other sites', () => {
 test('nothing is sent to an out-of-date script, and it all goes once updated', async () => {
   const g = fakeGoogle(), a = await phone('A', g), sent = [];
   await a.store.save('milk', { date: '2026-12-01', slot: 'Morning', litres: 1, price: 60, vendorId: 'v1', vendor: 'Ramesh' });
-  await assert.rejects(a.sync((b) => { sent.push(...b.changes); const { version, ...old } = g.post({ ...b, code }); return old; }), { message: 'oldscript' });
+  await assert.rejects(a.sync((b) => { sent.push(...b.changes); const { schema, ...old } = g.post({ ...b, code }); return old; }), { message: 'oldscript' });
   assert.deepEqual([sent.length, a.store.unsent().length], [0, 1]);
   await a.sync();
   const b = await phone('B', g); await b.sync();
   assert.equal(b.store.all('milk')[0].vendor, 'Ramesh');
+});
+
+test('if the script forgets the lists, the phone tells it again and nothing is lost', async () => {
+  const g = fakeGoogle(), a = await phone('A', g);
+  await a.store.save('contacts', { name: 'One' }); await a.sync();
+  g.props.delete('SCHEMA');
+  await a.store.save('contacts', { name: 'Two' }); await a.sync();
+  const b = await phone('B', g); await b.sync();
+  assert.deepEqual(names(b), ['One', 'Two']);
 });

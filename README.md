@@ -73,6 +73,9 @@ Never put your family code, invite link or web app URL in this repository.
     npm run dev     # try it here with a pretend Google Sheet
     npm run stamp   # after any change in public/, so phones fetch it
 
-After changing `server/Code.gs`, use **Deploy > Manage deployments > Edit > New
+To store something new, add it to `public/js/schema.js` and raise `SCHEMA_VERSION`. The
+app tells the Sheet script, which adds the tab or columns itself.
+
+`server/Code.gs` should rarely change. If it does, use **Deploy > Manage deployments > Edit > New
 version**, which keeps the same address. If the app says the script is an older version,
 do this with the newest `Code.gs`; entries wait safely on the phones until then.

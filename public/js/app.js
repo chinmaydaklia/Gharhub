@@ -1,5 +1,6 @@
 // Starts the app: joining the family, moving between screens, and syncing.
 import { monthOf, today } from './calc.js';
+import { describeSchema } from './schema.js';
 import { phoneDb, Store } from './store.js';
 import { isScriptUrl, makeInvite, parseInvite, sender, syncOnce } from './sync.js';
 import { button, h, icon, money, openForm, section, toast, tryTo } from './ui.js';
@@ -66,12 +67,12 @@ const installed = () => matchMedia('(display-mode: standalone)').matches || navi
 
 async function connect(link, me) {
   let res;
-  try { res = await sender(link)({ since: Number.MAX_SAFE_INTEGER, changes: [] }); } catch (e) {
+  try { res = await sender(link)({ since: Number.MAX_SAFE_INTEGER, changes: [], schema: describeSchema() }); } catch (e) {
     toast(e.message === 'setup' ? PROBLEMS.setup : 'Could not reach the Google Sheet. Check the internet and try again.');
     return false;
   }
   if (!res.ok) { toast(res.error === 'code' ? 'That family code is not right.' : `The Google Sheet said: ${res.error}`); return false; }
-  if (!await tryTo(() => store.setMeta({ me: me || store.meta.me, ...link, rev: 0 }))) return false;
+  if (!await tryTo(() => store.setMeta({ me: me || store.meta.me, ...link, rev: 0, schema: 0 }))) return false;
   history.replaceState(null, '', '#/');
   paused = false; status = 'idle';
   render(); sync();

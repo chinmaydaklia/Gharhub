@@ -1,17 +1,80 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
 import { fakeGoogle } from '../tools/fake-google.mjs';
-import { SCHEMA, SCRIPT_VERSION } from '../public/js/schema.js';
+import { describeSchema, SCHEMA, SCHEMA_VERSION, TABS } from '../public/js/schema.js';
 
 const code = 'test-family-code';
 const rec = (over = {}) => ({ id: 'c1', type: 'contacts', by: 'Asha', updatedAt: 1000, deleted: false, name: 'Ravi', trade: 'Electrician', phone: '+919800000001', note: '', ...over });
-const send = (g, changes = [], since = 0) => g.post({ code, since, changes });
+const send = (g, changes = [], since = 0) => g.post({ code, since, changes, schema: describeSchema() });
 
-test('the script and the app agree on every field', () => {
+test('every list has its own tab name', () => {
+  assert.deepEqual(Object.keys(TABS).sort(), Object.keys(SCHEMA).sort());
+  assert.equal(new Set(Object.values(TABS)).size, Object.keys(TABS).length);
+});
+
+test('the first phone makes every tab', () => {
   const g = fakeGoogle();
-  assert.equal(vm.runInContext('VERSION', g.context), SCRIPT_VERSION);
-  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(SCHEMA)', g.context)), SCHEMA);
+  send(g);
+  for (const tab of Object.values(TABS)) assert.ok(g.book.getSheetByName(tab), tab);
+});
+
+const future = () => {
+  const s = structuredClone(describeSchema());
+  s.version++;
+  s.types.birthdays = { tab: 'Birthdays', fields: { who: 'text', on: 'date' } };
+  s.types.contacts.fields.email = 'text';
+  return s;
+};
+
+test('a new feature needs no script change: new list, new column, old rows safe', () => {
+  const g = fakeGoogle(), schema = future();
+  send(g, [rec()]);
+  const r = g.post({ code, since: 0, needs: schema.version, schema, changes: [
+    { id: 'b1', type: 'birthdays', by: 'A', updatedAt: 5, who: 'Dadi', on: '1950-03-04' }, rec({ id: 'c2', email: 'r@example.com' })] });
+  assert.equal(r.schema, schema.version);
+  const all = g.post({ code, since: 0, changes: [] }).records;
+  assert.equal(all.find((x) => x.id === 'b1').on, '1950-03-04');
+  assert.equal(all.find((x) => x.id === 'c2').email, 'r@example.com');
+  assert.equal(all.find((x) => x.id === 'c1').phone, '+919800000001');
+});
+
+test('a phone with an older app neither undoes the new lists nor blanks new columns', () => {
+  const g = fakeGoogle(), schema = future();
+  g.post({ code, since: 0, schema, changes: [rec({ email: 'r@example.com' })] });
+  const r = send(g, [rec({ updatedAt: 2000, name: 'New name' })]);
+  assert.equal(r.schema, schema.version);
+  assert.deepEqual([r.records[0].name, r.records[0].email], ['New name', 'r@example.com']);
+});
+
+test('nothing is saved while the script lacks what the phone relies on', () => {
+  const g = fakeGoogle();
+  assert.equal(g.post({ code, since: 0, changes: [rec()] }).error, 'schema');
+  send(g);
+  assert.equal(g.post({ code, since: 0, needs: SCHEMA_VERSION + 1, changes: [rec()] }).error, 'schema');
+  assert.equal(send(g).records.length, 0);
+});
+
+test('a bad description is refused and changes nothing', () => {
+  const bad = [
+    (s) => { s.types.sneaky = { tab: 'Milk', fields: { a: 'text' } }; }, (s) => { s.types.x = { tab: "a'!b", fields: {} }; },
+    (s) => { s.types.milk.fields.rev = 'num'; }, (s) => { s.types.milk.fields.a = 'formula'; }, (s) => { s.types['no good'] = { tab: 'X', fields: {} }; },
+  ];
+  for (const spoil of bad) {
+    const g = fakeGoogle(); send(g);
+    const schema = future(); spoil(schema);
+    assert.equal(g.post({ code, since: 0, schema, changes: [] }).ok, false);
+    assert.equal(send(g).schema, SCHEMA_VERSION);
+  }
+});
+
+test('a Sheet made by the first version of the script keeps its rows and gains the new columns', () => {
+  const g = fakeGoogle(), sheet = g.book.insertSheet('Milk');
+  const head = ['date', 'slot', 'litres', 'price', 'skipped', 'note', 'by', 'deleted', 'id', 'updatedAt', 'rev'];
+  sheet.cells = [head, ['2026-12-31', 'Morning', 1.5, 55, '', '', 'A', '', 'milk-2026-12-31-Morning', 1000, 1]];
+  g.props.set('rev', 1); g.props.set('rev_milk', 1);
+  const day = { type: 'milk', by: 'A', date: '2026-12-31', slot: 'Morning', litres: 1, price: 60, vendorId: 'v1', vendor: 'Ramesh' };
+  send(g, [{ ...day, id: 'milk-2026-12-31-Morning-v1', updatedAt: 2000 }], 1);
+  assert.deepEqual(send(g).records.map((r) => [r.litres, r.price, r.vendor]), [[1.5, 55, ''], [1, 60, 'Ramesh']]);
 });
 
 test('a wrong, missing or not-yet-made code is refused', () => {

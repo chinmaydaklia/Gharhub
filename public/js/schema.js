@@ -1,5 +1,6 @@
-// The record types and their fields. server/Code.gs holds the same table;
-// test/server.test.mjs fails if the two drift apart.
+// The record types and their fields. The app sends this to the Google Sheet script,
+// which adds any tab or column it does not have yet. Only ever add to these tables:
+// renaming or removing something would leave its old records behind.
 export const SCHEMA = {
   milk: { date: 'date', slot: 'text', litres: 'num', price: 'num', skipped: 'bool', note: 'text', vendorId: 'text', vendor: 'text' },
   vendors: { name: 'text', service: 'text', phone: 'text', litres: 'num', price: 'num', slot: 'text', note: 'text' },
@@ -18,9 +19,18 @@ export const SCHEMA = {
   settings: { household: 'text', currency: 'text', milkPrice: 'num', milkLitres: 'num' },
 };
 
-// The oldest Sheet script this app can work with. Raise it, and VERSION in
-// Code.gs, whenever the fields above change: an older script would drop them.
-export const SCRIPT_VERSION = 2;
+export const TABS = {
+  milk: 'Milk', vendors: 'Vendors', meals: 'Meals', laundry: 'Clothes', helpers: 'House help', attendance: 'Attendance',
+  payments: 'Salary and advances', contacts: 'Contacts', groceries: 'Groceries', todos: 'To-do', bills: 'Bills',
+  deliveries: 'Gas and water', appliances: 'Appliances', expenses: 'Expenses', settings: 'Settings',
+};
+
+// Raise this by one whenever SCHEMA or TABS changes, so the script is told.
+export const SCHEMA_VERSION = 3;
+export const describeSchema = () => ({
+  version: SCHEMA_VERSION,
+  types: Object.fromEntries(Object.keys(SCHEMA).map((t) => [t, { tab: TABS[t], fields: SCHEMA[t] }])),
+});
 
 // Records that describe one real-world event get an id built from that event,
 // so two people logging the same delivery end up with one record, not two.

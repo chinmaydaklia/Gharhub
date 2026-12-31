@@ -4,31 +4,11 @@
  * Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).
  * See README.md for the steps.
  */
-var SCHEMA = {
-  milk: { date: 'date', slot: 'text', litres: 'num', price: 'num', skipped: 'bool', note: 'text', vendorId: 'text', vendor: 'text' },
-  vendors: { name: 'text', service: 'text', phone: 'text', litres: 'num', price: 'num', slot: 'text', note: 'text' },
-  meals: { date: 'date', slot: 'text', dish: 'text', cook: 'text', note: 'text' },
-  laundry: { kind: 'text', items: 'text', count: 'num', returned: 'num', cost: 'num', sentOn: 'date', dueOn: 'date', vendor: 'text', paid: 'bool', note: 'text' },
-  helpers: { name: 'text', role: 'text', phone: 'text', salary: 'num', startedOn: 'date', leftOn: 'date', note: 'text' },
-  attendance: { helperId: 'text', helper: 'text', date: 'date', status: 'text', note: 'text' },
-  payments: { helperId: 'text', helper: 'text', date: 'date', month: 'text', kind: 'text', amount: 'num', note: 'text' },
-  contacts: { name: 'text', trade: 'text', phone: 'text', note: 'text' },
-  groceries: { item: 'text', qty: 'text', done: 'bool', vendor: 'text' },
-  todos: { task: 'text', assignee: 'text', dueOn: 'date', done: 'bool', note: 'text' },
-  bills: { name: 'text', amount: 'num', dueOn: 'date', repeat: 'text', anchorDay: 'num', paid: 'bool', paidOn: 'date', note: 'text' },
-  deliveries: { kind: 'text', date: 'date', qty: 'num', price: 'num', paid: 'bool', note: 'text', vendor: 'text' },
-  appliances: { name: 'text', brand: 'text', boughtOn: 'date', warrantyUntil: 'date', lastService: 'date', serviceEvery: 'num', phone: 'text', note: 'text', vendor: 'text' },
-  expenses: { date: 'date', what: 'text', category: 'text', amount: 'num', paidBy: 'text', note: 'text', vendor: 'text' },
-  settings: { household: 'text', currency: 'text', milkPrice: 'num', milkLitres: 'num' }
-};
-
-var VERSION = 2;
-
-var TABS = {
-  milk: 'Milk', vendors: 'Vendors', meals: 'Meals', laundry: 'Clothes', helpers: 'House help', attendance: 'Attendance', payments: 'Salary and advances',
-  contacts: 'Contacts', groceries: 'Groceries', todos: 'To-do', bills: 'Bills', deliveries: 'Gas and water',
-  appliances: 'Appliances', expenses: 'Expenses', settings: 'Settings'
-};
+// This script does not know what the app records. The app describes its lists and
+// columns, and the script keeps that description, so new features need no change here.
+var VERSION = 3;
+var SCHEMA = {}; // type -> { column: 'text' | 'num' | 'date' | 'bool' }
+var TABS = {};   // type -> tab name
 
 // Bookkeeping columns, kept to the right of the family's own columns.
 var EXTRA = { by: 'text', deleted: 'bool', id: 'text', updatedAt: 'num', rev: 'num' };
@@ -37,7 +17,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Household app').addItem('Show family code', 'setup').addToUi();
 }
 
-/** Makes the tabs and the family code. Safe to run again. */
+/** Makes the family code. Safe to run again. The tabs appear when the first phone connects. */
 function setup() {
   var props = PropertiesService.getScriptProperties();
   var code = props.getProperty('FAMILY_CODE');
@@ -45,7 +25,6 @@ function setup() {
     code = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
     props.setProperty('FAMILY_CODE', code);
   }
-  Object.keys(SCHEMA).forEach(openTab);
   var text = 'Your family code is: ' + code + '\n\nAnyone with this code and your app link can see and change your records.';
   try {
     SpreadsheetApp.getUi().alert(text);
@@ -63,18 +42,25 @@ function doPost(e) {
     var body = JSON.parse(e.postData.contents);
     var code = PropertiesService.getScriptProperties().getProperty('FAMILY_CODE');
     if (!code || body.code !== code) return json({ ok: false, error: 'code' });
-    return json(sync(Number(body.since) || 0, Array.isArray(body.changes) ? body.changes : []));
+    return json(sync(Number(body.since) || 0, Array.isArray(body.changes) ? body.changes : [], body.schema, Number(body.needs) || 0));
   } catch (err) {
     return json({ ok: false, error: String(err && err.message || err) });
   }
 }
 
-/** Saves the phone's changes, then returns everything newer than `since`. */
-function sync(since, changes) {
+/**
+ * Saves the phone's changes, then returns everything newer than `since`.
+ * `schema` is the app's description of its lists, sent when it may be news to us.
+ * `needs` is the description the phone relies on: without it, nothing is saved.
+ */
+function sync(since, changes, schema, needs) {
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     var props = PropertiesService.getScriptProperties();
+    var known = loadSchema(props);
+    if (schema && Number(schema.version) > known) known = learnSchema(props, schema);
+    if (!known || known < needs) return { ok: false, error: 'schema' };
     var state = props.getProperties();
     var rev = Number(state.rev) || 0;
     var next = rev + 1;
@@ -99,7 +85,7 @@ function sync(since, changes) {
         // A phone's clock may run a little fast, but never by more than a minute.
         var stamp = Math.min(sent, now + 60000);
         if (!old || stamp > old.updatedAt) {
-          var record = clean(type, c);
+          var record = clean(type, c, old);
           record.updatedAt = stamp;
           record.rev = next;
           record.row = old ? old.row : ++tab.lastRow;
@@ -136,15 +122,55 @@ function sync(since, changes) {
         }
       });
     });
-    return { ok: true, version: VERSION, rev: rev, records: records, acks: acks, rejected: rejected };
+    return { ok: true, version: VERSION, schema: known, rev: rev, records: records, acks: acks, rejected: rejected };
   } finally {
     lock.releaseLock();
   }
 }
 
+/** Reads the saved description into SCHEMA and TABS, and returns its version. */
+function loadSchema(props) {
+  SCHEMA = {};
+  TABS = {};
+  var saved = JSON.parse(props.getProperty('SCHEMA') || '{"version":0,"types":{}}');
+  Object.keys(saved.types).forEach(function (type) {
+    SCHEMA[type] = saved.types[type].fields;
+    TABS[type] = saved.types[type].tab;
+  });
+  return saved.version;
+}
+
+/** Adds new lists and columns. Never removes, renames or changes one that is there. */
+function learnSchema(props, schema) {
+  var word = /^[a-zA-Z]{1,40}$/;
+  var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+  var types = schema.types || {};
+  Object.keys(types).forEach(function (type) {
+    var tab = types[type].tab, fields = types[type].fields || {};
+    if (!word.test(type)) throw new Error('Bad list name');
+    if (!has(SCHEMA, type)) {
+      var taken = Object.keys(TABS).some(function (t) { return TABS[t].toLowerCase() === String(tab).toLowerCase(); });
+      if (taken || !/^[A-Za-z][A-Za-z -]{0,40}$/.test(tab)) throw new Error('Bad tab name');
+      SCHEMA[type] = {};
+      TABS[type] = tab;
+    }
+    Object.keys(fields).forEach(function (f) {
+      if (!word.test(f) || has(EXTRA, f) || f === 'type' || f === 'row') throw new Error('Bad column name');
+      if (['text', 'num', 'date', 'bool'].indexOf(fields[f]) < 0) throw new Error('Bad column kind');
+      if (!has(SCHEMA[type], f)) SCHEMA[type][f] = fields[f];
+    });
+  });
+  var save = { version: Number(schema.version), types: {} };
+  Object.keys(SCHEMA).forEach(function (type) { save.types[type] = { tab: TABS[type], fields: SCHEMA[type] }; });
+  Object.keys(SCHEMA).forEach(openTab);
+  props.setProperty('SCHEMA', JSON.stringify(save));
+  return save.version;
+}
+
 /** Runs by itself when someone types in the Sheet, so phones hear about it. */
 function onEdit(e) {
   var sheet = e.range.getSheet();
+  loadSchema(PropertiesService.getScriptProperties());
   var type = Object.keys(TABS).filter(function (t) { return TABS[t] === sheet.getName(); })[0];
   if (!type) return;
   var lock = LockService.getScriptLock();
@@ -263,9 +289,10 @@ function eachField(type, fn) {
   Object.keys(fields).forEach(function (f) { fn(f, fields[f]); });
 }
 
-function clean(type, c) {
+// A phone with an older app may not know every column; those keep what they had.
+function clean(type, c, old) {
   var out = { id: c.id, type: type };
-  eachField(type, function (f, kind) { if (f !== 'id') out[f] = fromCell(c[f], kind); });
+  eachField(type, function (f, kind) { if (f !== 'id') out[f] = c[f] === undefined && old ? old[f] : fromCell(c[f], kind); });
   return out;
 }
 
