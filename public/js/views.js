@@ -2,6 +2,7 @@
 import { addDays, milkBill, milkByVendor, monthOf, nextService, num, salaryFor, sameName, today } from './calc.js';
 import { naturalId } from './schema.js';
 import { button, calendar, chip, empty, h, icon, longDay, monthName, openDialog, openForm, section, shortDay, toast, tryTo } from './ui.js';
+import { groceryText, itemsFor, menuText, waLink, waNumber } from './share.js';
 import { KINDS, openRecord, owedList, payBill, phoneLinks } from './records.js';
 
 const byDate = (field) => (a, b) => (a[field] || '9999').localeCompare(b[field] || '9999');
@@ -234,6 +235,36 @@ function helperPage(ctx, p) {
   ];
 }
 
+/* ---------- WhatsApp ---------- */
+
+// Each choice is { label, detail, phone, text }. WhatsApp opens with the message ready; nothing is sent until you press Send there.
+function sendDialog(title, preview, choices) {
+  const dialog = openDialog(title, h('div', {},
+    h('p', { class: 'message' }, preview),
+    choices.map((c) => h('a', { class: 'row', href: waLink(c.phone, c.text), target: '_blank', rel: 'noopener', onclick: () => setTimeout(() => dialog.close(), 100) },
+      h('div', {}, h('strong', {}, c.label), c.detail && h('small', {}, c.detail)), icon('chat')))));
+}
+const sendButton = (onclick, label = 'Send on WhatsApp') => h('button', { type: 'button', class: 'btn', 'aria-label': label, onclick }, icon('chat'), 'Send on WhatsApp');
+
+function sendMenu(ctx, day) {
+  const planned = plannedMeals(ctx, day);
+  const text = menuText(longDay(day), planned);
+  const cooks = new Set(planned.map((m) => sameName(m.cook)));
+  const first = (p) => (cooks.has(sameName(p.name)) ? 0 : /cook/i.test(p.role) ? 1 : 2);
+  const people = ctx.store.all('helpers').filter((p) => working(p, today()) && waNumber(p.phone)).sort((a, b) => first(a) - first(b) || a.name.localeCompare(b.name));
+  sendDialog('Send menu', text, [...people.map((p) => ({ label: p.name, detail: p.role, phone: p.phone, text })), { label: 'Someone else', detail: 'Choose in WhatsApp', text }]);
+}
+
+function sendGroceries(ctx, items) {
+  const count = (n) => `${n} ${n === 1 ? 'item' : 'items'}`;
+  const shops = ctx.store.all('vendors').filter((v) => v.service === 'Groceries' && waNumber(v.phone)).sort((a, b) => a.name.localeCompare(b.name))
+    .map((v) => ({ v, list: itemsFor(items, v.name) })).filter(({ list }) => list.length);
+  sendDialog('Send grocery list', groceryText(items), [
+    ...shops.map(({ v, list }) => ({ label: v.name, detail: list.length < items.length ? `${count(list.length)}, leaving out other shops' items` : count(list.length), phone: v.phone, text: groceryText(list) })),
+    { label: 'Someone else', detail: `${count(items.length)}, choose in WhatsApp`, text: groceryText(items) },
+  ]);
+}
+
 /* ---------- Lists ---------- */
 
 function quickAdd(label, inputs, onadd) {
@@ -268,7 +299,8 @@ export function lists(ctx) {
       quickAdd('Add', [{ name: 'item', placeholder: 'Item', 'aria-label': 'Grocery item', enterkeyhint: 'done' }, { name: 'qty', placeholder: 'How much', 'aria-label': 'Quantity', class: 'small' }],
         (v) => ctx.store.save('groceries', { ...v, done: false })),
       groceries.length ? groceries.map((r) => tickRow(ctx, 'groceries', r, r.item, [r.qty, r.vendor].filter(Boolean).join(', '))) : empty('Nothing to buy.'),
-      groceries.some((r) => r.done) && button('Remove ticked', () => clearDone(ctx, 'groceries'))),
+      h('div', { class: 'btns' }, groceries.some((r) => !r.done) && sendButton(() => sendGroceries(ctx, groceries.filter((r) => !r.done))),
+        groceries.some((r) => r.done) && button('Remove ticked', () => clearDone(ctx, 'groceries')))),
     section('To-do',
       quickAdd('Add', [{ name: 'task', placeholder: 'What needs doing', 'aria-label': 'Task' }, { name: 'assignee', placeholder: 'Who', 'aria-label': 'Who will do it', class: 'small' }],
         (v) => ctx.store.save('todos', { ...v, dueOn: '', note: '', done: false })),
@@ -306,6 +338,9 @@ function mealForm(ctx, day, slot) {
   });
 }
 
+const plannedMeals = (ctx, day) => MEALS.map((slot) => ctx.store.get(naturalId('meals', { date: day, slot }))).filter(Boolean);
+const menuButton = (ctx, day) => plannedMeals(ctx, day).length > 0 && sendButton(() => sendMenu(ctx, day), `Send ${longDay(day)} menu on WhatsApp`);
+
 const mealRows = (ctx, day) => MEALS.map((slot) => {
   const m = ctx.store.get(naturalId('meals', { date: day, slot }));
   return h('button', { type: 'button', class: 'row meal', onclick: () => mealForm(ctx, day, slot) },
@@ -320,7 +355,7 @@ export function meals(ctx) {
     h('a', { class: 'back', href: '#/' }, '‹ Home'),
     h('h1', {}, 'Meals'),
     h('div', { class: 'btns' }, button('Earlier week', () => move(-1)), ctx.state.week !== 0 && button('This week', () => ctx.setState({ week: 0 })), button('Next week', () => move(1))),
-    Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((day) => section(day === today() ? `Today, ${longDay(day)}` : longDay(day), h('div', { class: 'item' }, mealRows(ctx, day)))),
+    Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((day) => section(day === today() ? `Today, ${longDay(day)}` : longDay(day), h('div', { class: 'item' }, mealRows(ctx, day)), menuButton(ctx, day))),
   ];
 }
 
@@ -344,7 +379,7 @@ export function home(ctx) {
   return [
     h('div', { class: 'leaf' }, h('b', {}, Number(now.slice(8))), h('div', {}, h('h1', {}, longDay(now).split(',')[0].split(' ')[0]), h('span', {}, monthName(monthOf(now))))),
     section('Milk today', milkToday(ctx)),
-    section('Meals today', h('div', { class: 'item' }, mealRows(ctx, now)), h('a', { class: 'btn', href: '#/meals' }, 'Plan the week')),
+    section('Meals today', h('div', { class: 'item' }, mealRows(ctx, now)), h('div', { class: 'btns' }, h('a', { class: 'btn', href: '#/meals' }, 'Plan the week'), menuButton(ctx, now))),
     section('House help today', people.length ? people : h('a', { class: 'row', href: '#/help' }, h('span', {}, 'Add the people who work at home'), chip('Add'))),
     dueClothes.length > 0 && section('Clothes due back', dueClothes.map((r) => clothesRow(ctx, r))),
     bills.length > 0 && section('Bills due', bills.map((b) => h('div', { class: 'item' },

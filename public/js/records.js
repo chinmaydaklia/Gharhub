@@ -1,5 +1,6 @@
 // Forms for every kind of record, and the simple list screens built from them.
 import { monthOf, monthSummary, nextDue, nextService, num, owedByVendor, sameName, today } from './calc.js';
+import { waLink, waNumber } from './share.js';
 import { button, chip, empty, h, icon, monthBar, openForm, section, shortDay, toast, tryTo } from './ui.js';
 
 const uses = (ctx, type, field) => [...new Set(ctx.store.all(type).map((r) => r[field]).filter(Boolean))].sort();
@@ -179,11 +180,9 @@ export function payBill({ store }, bill) {
 export function phoneLinks({ phone }) {
   const text = String(phone || '').replace(/[^\d+]/g, '');
   if (!text) return null;
-  // WhatsApp needs a country code; a bare 10-digit number is taken as Indian.
-  const digits = text.startsWith('+') ? text.slice(1) : text.replace(/^0+/, '').replace(/^(\d{10})$/, '91$1');
   return h('div', { class: 'btns' },
     h('a', { class: 'btn', href: `tel:${text}` }, icon('phone'), `Call ${phone}`),
-    h('a', { class: 'btn', href: `https://wa.me/${digits}`, target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp'));
+    waNumber(phone) && h('a', { class: 'btn', href: waLink(phone), target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp'));
 }
 
 export function owedList(ctx, laundry, deliveries) {

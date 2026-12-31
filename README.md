@@ -58,6 +58,9 @@ Never put your family code, invite link or web app URL in this repository.
   day, minus what was already paid for that month. Paid leave costs nothing and blank
   days count as present. When someone stops working for you, fill in **Last day**
   instead of deleting them, so past months stay right.
+- **Send on WhatsApp** opens WhatsApp with the menu or grocery list written out. You press
+  Send there. Save a phone number for your cook (House help) or shop (Vendors, Groceries)
+  to see them as choices.
 - **In the Sheet** you may edit cells and add your own columns to the right. Do not
   rename tabs or column headings. Delete entries in the app, not by removing rows.
 - **The invite is the key.** Anyone who has it can see and change everything. To lock

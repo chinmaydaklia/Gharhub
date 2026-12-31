@@ -271,6 +271,34 @@ try {
     await synced(a);
     assert.equal(google.book.getSheetByName('Meals').cells[1][2], 'Paneer butter masala');
   });
+  await step('WhatsApp: the menu to the cook, and each shop gets only its own items', async () => {
+    const message = async (label) => { const u = new URL(await a.locator('dialog a.row', { hasText: label }).getAttribute('href')); return [u.pathname, u.searchParams.get('text')]; };
+    await go(a, '');
+    await a.getByRole('button', { name: /Send .* menu on WhatsApp/ }).click();
+    const [to, menu] = await message('Sunita');
+    assert.equal(to, '/919800000001');
+    assert.match(menu, /^\*Menu for .*\*\nDinner: Paneer butter masala$/);
+    assert.equal((await message('Someone else'))[0], '/');
+    await shot(a, '2e-send');
+    await btn(a, 'Close').click();
+    await go(a, 'vendors');
+    await btn(a, 'Add').click();
+    await a.locator('dialog').getByText('Groceries', { exact: true }).click();
+    await a.getByLabel('Name', { exact: true }).fill('Sharma Store');
+    await a.getByLabel('Phone').fill('9800000003');
+    await save(a);
+    await go(a, 'lists');
+    await a.locator('.tickrow .row', { hasText: 'cream' }).click();
+    await a.getByLabel('Buy from').fill('Dairy');
+    await save(a);
+    await btn(a, 'Send on WhatsApp').click();
+    const [shop, list] = await message('Sharma Store');
+    assert.equal(shop, '/919800000003');
+    assert.ok(list.includes('- Paneer') && !list.includes('cream') && !list.includes('Atta'), list);
+    assert.ok((await message('Someone else'))[1].includes('- cream'));
+    await shot(a, '2f-send-list');
+    await btn(a, 'Close').click();
+  });
   if (shots) {
     await go(a, ''); await a.waitForTimeout(200); await shot(a, '1-home');
     await go(a, 'milk'); await a.waitForTimeout(200); await shot(a, '2-milk');
