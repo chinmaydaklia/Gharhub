@@ -198,7 +198,7 @@ try {
     await i.getByLabel('Your name').fill('Meera');
     await btn(i, 'Join family').click();
     await synced(i);
-    for (const s of ['', 'milk', 'clothes', 'help', 'lists', 'contacts', 'bills', 'deliveries', 'appliances', 'expenses', 'summary', 'settings']) {
+    for (const s of ['', 'milk', 'clothes', 'help', 'lists', 'meals', 'vendors', 'contacts', 'bills', 'deliveries', 'appliances', 'expenses', 'summary', 'settings']) {
       await go(i, s);
       await i.waitForTimeout(60);
       assert.ok(await i.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${s || 'home'} is too wide`);
@@ -209,11 +209,73 @@ try {
     await btn(b, 'Leave family on this phone').click();
     await btn(b, 'Join family').waitFor();
   });
+  await step('two milk vendors: quick add for each, and separate bills', async () => {
+    await go(a, 'milk');
+    for (const [name, litres, price] of [['Ramesh', '1', '60'], ['Suresh', '2', '50']]) {
+      await btn(a, 'Add vendor').click();
+      await a.getByLabel('Name', { exact: true }).fill(name);
+      await a.getByLabel('Usual litres').fill(litres);
+      await a.getByLabel('Price per litre').fill(price);
+      await save(a);
+      await a.getByRole('group', { name }).getByRole('button', { name: `Got ${litres} L` }).waitFor();
+    }
+    // The entry from before there were vendors can be given to one of them.
+    await a.locator('.row', { hasText: 'Vendor not set' }).first().click();
+    await a.getByText('added by Asha').click();
+    await a.locator('dialog .choice').getByText('Ramesh', { exact: true }).click();
+    await save(a);
+    await a.locator('.row.plain', { hasText: 'Ramesh' }).getByText('₹120').waitFor();
+    await a.getByRole('group', { name: 'Suresh' }).getByRole('button', { name: 'Got 2 L' }).click();
+    await a.locator('.row.plain', { hasText: 'Suresh' }).getByText('₹100').waitFor();
+    await a.locator('.stat.strong', { hasText: '₹220' }).waitFor();
+    assert.equal(await a.locator('.row.plain').count(), 2);
+    await synced(a);
+    if (shots) await a.screenshot({ path: `${shots}/2b-vendors.png`, fullPage: true });
+  });
+  await step('several vendors for other things, each with what is owed', async () => {
+    await go(a, 'vendors');
+    for (const name of ['Aqua Pure', 'Blue Drop']) {
+      await btn(a, 'Add').click();
+      await a.locator('dialog').getByText('Water', { exact: true }).click();
+      assert.equal(await a.getByLabel('Usual litres').isVisible(), false, 'milk questions are only for milk');
+      await a.getByLabel('Name', { exact: true }).fill(name);
+      await save(a);
+    }
+    await go(a, 'deliveries');
+    for (const [vendor, price] of [['Aqua Pure', '40'], ['Blue Drop', '35']]) {
+      await btn(a, 'Add').click();
+      await a.locator('dialog').getByText('Water can', { exact: true }).click();
+      assert.equal(await a.locator('dialog datalist option[value="Blue Drop"]').count(), 1);
+      await a.getByLabel('Vendor', { exact: true }).fill(vendor);
+      await a.getByLabel('Price for each').fill(price);
+      await save(a);
+      await a.locator('.row.plain', { hasText: vendor }).getByText(`₹${price}`).waitFor();
+    }
+    await go(a, 'vendors');
+    await a.getByText('₹35 to pay').waitFor();
+    await shot(a, '2c-all-vendors');
+  });
+  await step('meals: plan dinner, and what is missing joins the groceries once', async () => {
+    await go(a, 'meals');
+    await a.locator('.row.meal', { hasText: 'Dinner' }).first().click();
+    await a.getByLabel('What to make').fill('Paneer butter masala');
+    await a.getByLabel('Add to groceries').fill('Paneer, cream, paneer');
+    await save(a);
+    await a.getByText('Paneer butter masala').waitFor();
+    await shot(a, '2d-meals');
+    await go(a, '');
+    await a.getByText('Paneer butter masala').waitFor();
+    await go(a, 'lists');
+    await a.getByLabel('cream done').waitFor();
+    assert.equal(await a.getByLabel('Paneer done').count(), 1);
+    await synced(a);
+    assert.equal(google.book.getSheetByName('Meals').cells[1][2], 'Paneer butter masala');
+  });
   if (shots) {
     await go(a, ''); await a.waitForTimeout(200); await shot(a, '1-home');
     await go(a, 'milk'); await a.waitForTimeout(200); await shot(a, '2-milk');
     await a.emulateMedia({ colorScheme: 'dark' }); await shot(a, '8-dark');
-    await a.locator('.day.today').click(); await a.getByText('added by Asha').click(); await shot(a, '9-form');
+    await a.locator('.day.today').click(); await a.getByText('added by Asha').first().click(); await shot(a, '9-form');
   }
   // A refused code is answered normally, so no browser errors are expected at all.
   assert.deepEqual(errors, []);

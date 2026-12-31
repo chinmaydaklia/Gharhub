@@ -1,17 +1,23 @@
 // Sends this phone's unsent changes and brings back everyone else's.
+import { SCRIPT_VERSION } from './schema.js';
+
 const BATCH = 200;
 
 export async function syncOnce(store, send) {
   for (;;) {
     const since = store.meta.rev || 0;
-    const changes = store.unsent().slice(0, BATCH).map(({ dirty, ...r }) => r);
+    // An out-of-date script would quietly drop new fields, so ask before sending anything.
+    const checked = store.meta.script === SCRIPT_VERSION;
+    const changes = checked ? store.unsent().slice(0, BATCH).map(({ dirty, ...r }) => r) : [];
     const res = await send({ since, changes });
     if (!res.ok) throw new Error(res.error || 'server');
+    if ((res.version || 1) < SCRIPT_VERSION) throw new Error('oldscript');
+    if (!checked) await store.setMeta({ script: SCRIPT_VERSION });
     // A lower number than last time means the Sheet was replaced: refill it.
     if (res.rev < since) { await store.resendEverything(); continue; }
     await store.applyServer(res);
     if (res.rejected.length && !res.acks.length) throw new Error('rejected');
-    if (!store.unsent().length || !changes.length) return;
+    if (!store.unsent().length || (checked && !changes.length)) return;
   }
 }
 

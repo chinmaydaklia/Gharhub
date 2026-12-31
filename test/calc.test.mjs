@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, addMonths, milkBill, monthSummary, nextDue, nextService, salaryFor } from '../public/js/calc.js';
+import { addDays, addMonths, milkBill, milkByVendor, monthSummary, nextDue, nextService, owedByVendor, salaryFor } from '../public/js/calc.js';
 import { naturalId } from '../public/js/schema.js';
 
 test('milk bill multiplies each day by its own price and ignores skipped days', () => {
@@ -72,4 +72,30 @@ test('the same delivery or attendance always has the same id', () => {
   assert.equal(naturalId('milk', { date: '2026-12-01', slot: 'Morning' }), 'milk-2026-12-01-Morning');
   assert.equal(naturalId('attendance', { helperId: 'h1', date: '2026-12-01' }), 'att-h1-2026-12-01');
   assert.equal(naturalId('todos', {}), null);
+});
+
+test('each milk vendor gets a separate bill that adds up to the total', () => {
+  const r = [
+    { date: '2026-12-01', litres: 1, price: 60, vendorId: 'a', vendor: 'Ramesh' },
+    { date: '2026-12-01', litres: 2, price: 50, vendorId: 'b', vendor: 'Suresh' },
+    { date: '2026-12-02', skipped: true, vendorId: 'a' },
+    { date: '2026-12-03', litres: 1, price: 70, vendorId: 'gone', vendor: 'Old vendor' },
+    { date: '2026-12-04', litres: 1, price: 10 },
+  ];
+  const bills = milkByVendor(r, [{ id: 'a', name: 'Ramesh' }, { id: 'b', name: 'Suresh K' }], '2026-12');
+  assert.deepEqual(bills.map((b) => [b.name, b.amount, b.skipped]), [['Ramesh', 60, 1], ['Suresh K', 100, 0], ['Old vendor', 70, 0], ['Vendor not set', 10, 0]]);
+  assert.equal(bills.reduce((s, b) => s + b.amount, 0), milkBill(r, '2026-12').amount);
+});
+
+test('two vendors on the same morning are two records', () => {
+  const day = { date: '2026-12-01', slot: 'Morning' };
+  assert.notEqual(naturalId('milk', { ...day, vendorId: 'a' }), naturalId('milk', { ...day, vendorId: 'b' }));
+});
+
+test('money owed is kept apart for each vendor, whatever the capitals', () => {
+  const owed = owedByVendor(
+    [{ vendor: 'Kwik Wash', cost: 100 }, { vendor: 'kwik  wash ', cost: 50 }, { vendor: 'Kwik Wash', cost: 999, paid: true }, { cost: 20 }],
+    [{ vendor: 'Aqua', qty: 2, price: 40 }, { vendor: 'Aqua', qty: 1 }],
+  );
+  assert.deepEqual([...owed.values()], [{ name: 'Kwik Wash', amount: 150 }, { name: 'Vendor not set', amount: 20 }, { name: 'Aqua', amount: 80 }]);
 });

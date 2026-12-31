@@ -1,7 +1,7 @@
 // Keeps a copy of the app on the phone so it opens without internet.
 // VERSION is written by "npm run stamp"; a new value makes phones fetch the new
 // app, which takes over the next time it is closed and opened.
-const VERSION = 'bfb7a7debefd';
+const VERSION = 'a9db29274b02';
 const FILES = [
   './', 'styles.css', 'manifest.webmanifest', 'fonts/barlow-condensed-600.woff2',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',

@@ -9,7 +9,7 @@ import * as views from './views.js';
 const POLL = 20000;
 const store = new Store(phoneDb());
 const $ = (id) => document.getElementById(id);
-const state = { month: monthOf(today()) };
+const state = { week: 0, month: monthOf(today()) };
 const ctx = {
   store, state,
   money: (n) => money(n, store.get('settings-family')?.currency || '₹'),
@@ -24,6 +24,7 @@ const connected = () => !!store.meta.url;
 const PROBLEMS = {
   code: 'The family code is no longer right. Leave and join again with a new invite.',
   setup: 'The Google Sheet script did not answer properly. Its access should be set to "Anyone".',
+  oldscript: 'The Google Sheet script is an older version. Paste in the new Code.gs and deploy it as a new version. Your entries are safe on this phone until then.',
   rejected: 'The Google Sheet refused some entries. Update its script to the newest version.',
 };
 
@@ -139,6 +140,7 @@ async function leave() {
 function settings() {
   const family = store.get('settings-family') || {};
   const problem = PROBLEMS[status];
+  const vendors = store.all('vendors').some((v) => v.service === 'Milk');
   return [
     h('a', { class: 'back', href: '#/' }, '‹ Home'),
     h('h1', {}, 'Settings and family'),
@@ -151,10 +153,12 @@ function settings() {
     installPrompt && section('Install', button('Add to Home Screen', async () => { await installPrompt.prompt(); installPrompt = null; render(); }, 'main')),
     section('You', h('p', {}, `Your entries are marked "${store.meta.me}".`),
       button('Change name', () => openForm('Your name', [{ name: 'me', label: 'Name', type: 'text', required: true }], store.meta, { onsave: ({ me }) => tryTo(() => store.setMeta({ me }), 'Name saved') }))),
-    section('Household', h('p', {}, 'Usual milk amount, price and currency, shared by everyone.'),
+    section('Household', h('p', {}, vendors ? 'Shared by everyone. Milk amounts and prices are set for each vendor on the Milk screen.' : 'Usual milk amount, price and currency, shared by everyone.'),
       button('Change', () => openForm('Household', [
-        { name: 'milkLitres', label: 'Usual milk, litres a day', type: 'num' },
-        { name: 'milkPrice', label: 'Milk price per litre', type: 'num', hint: 'Used for new entries. Past days keep their price.' },
+        ...(vendors ? [] : [
+          { name: 'milkLitres', label: 'Usual milk, litres a day', type: 'num' },
+          { name: 'milkPrice', label: 'Milk price per litre', type: 'num', hint: 'Used for new entries. Past days keep their price.' },
+        ]),
         { name: 'currency', label: 'Currency sign', type: 'text' },
       ], { currency: '₹', ...family }, { onsave: (v) => tryTo(() => store.save('settings', v), 'Saved') }))),
     section('This phone', button(connected() ? 'Leave family on this phone' : 'Erase everything', leave, 'danger')),
@@ -173,7 +177,7 @@ function screen({ name, id }) {
   if (name === 'settings') return settings();
   if (name === 'summary') return summary(ctx);
   if (KINDS[name]?.title) return recordList(ctx, name);
-  if (['milk', 'clothes', 'help', 'lists'].includes(name)) return views[name](ctx, id);
+  if (['milk', 'clothes', 'help', 'lists', 'meals'].includes(name)) return views[name](ctx, id);
   return views.home(ctx);
 }
 
@@ -212,7 +216,7 @@ addEventListener('hashchange', () => {
     } else return render();
     return history.replaceState(null, '', '#/'), render();
   }
-  Object.assign(state, { more: false, month: monthOf(today()) });
+  Object.assign(state, { more: false, week: 0, month: monthOf(today()) });
   document.querySelectorAll('dialog').forEach((d) => d.close());
   render();
   scrollTo(0, 0);

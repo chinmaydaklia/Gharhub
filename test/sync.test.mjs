@@ -116,3 +116,13 @@ test('invite links carry the address and code, and refuse other sites', () => {
   assert.equal(parseInvite(makeInvite('https://x.github.io/', { url: 'https://evil.example/exec', code: 'k' }), 'https://x.github.io'), null);
   assert.equal(parseInvite('hello', 'https://x.github.io'), null);
 });
+
+test('nothing is sent to an out-of-date script, and it all goes once updated', async () => {
+  const g = fakeGoogle(), a = await phone('A', g), sent = [];
+  await a.store.save('milk', { date: '2026-12-01', slot: 'Morning', litres: 1, price: 60, vendorId: 'v1', vendor: 'Ramesh' });
+  await assert.rejects(a.sync((b) => { sent.push(...b.changes); const { version, ...old } = g.post({ ...b, code }); return old; }), { message: 'oldscript' });
+  assert.deepEqual([sent.length, a.store.unsent().length], [0, 1]);
+  await a.sync();
+  const b = await phone('B', g); await b.sync();
+  assert.equal(b.store.all('milk')[0].vendor, 'Ramesh');
+});

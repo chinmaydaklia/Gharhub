@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { fakeGoogle } from '../tools/fake-google.mjs';
-import { SCHEMA } from '../public/js/schema.js';
+import { SCHEMA, SCRIPT_VERSION } from '../public/js/schema.js';
 
 const code = 'test-family-code';
 const rec = (over = {}) => ({ id: 'c1', type: 'contacts', by: 'Asha', updatedAt: 1000, deleted: false, name: 'Ravi', trade: 'Electrician', phone: '+919800000001', note: '', ...over });
@@ -10,6 +10,7 @@ const send = (g, changes = [], since = 0) => g.post({ code, since, changes });
 
 test('the script and the app agree on every field', () => {
   const g = fakeGoogle();
+  assert.equal(vm.runInContext('VERSION', g.context), SCRIPT_VERSION);
   assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(SCHEMA)', g.context)), SCHEMA);
 });
 

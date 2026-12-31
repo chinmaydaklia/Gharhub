@@ -35,6 +35,29 @@ export function milkBill(records, month) {
   return { litres: round2(litres), amount: round2(amount), days: days.size, skipped };
 }
 
+// One bill for each vendor, then one for entries that do not say who brought the milk.
+export function milkByVendor(records, vendors, month) {
+  const names = new Map(vendors.map((v) => [v.id, v.name]));
+  for (const r of records) if (monthOf(r.date) === month && !names.has(r.vendorId || '')) names.set(r.vendorId || '', r.vendor || 'Vendor not set');
+  return [...names].map(([id, name]) => ({ id, name, ...milkBill(records.filter((r) => (r.vendorId || '') === id), month) }));
+}
+
+// What is still unpaid, by shop or person. Names match whatever the capitals or spaces.
+export const sameName = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+export function owedByVendor(laundry, deliveries) {
+  const owed = new Map();
+  const add = (r, amount) => {
+    if (r.paid || !amount) return;
+    const key = sameName(r.vendor);
+    const row = owed.get(key) || { name: r.vendor || 'Vendor not set', amount: 0 };
+    row.amount = round2(row.amount + amount);
+    owed.set(key, row);
+  };
+  for (const r of laundry) add(r, num(r.cost));
+  for (const r of deliveries) add(r, num(r.qty) * num(r.price));
+  return owed;
+}
+
 // Unmarked days count as present. A day's pay is the monthly salary divided by
 // the days in that month.
 export function salaryFor(helper, attendance, payments, month) {

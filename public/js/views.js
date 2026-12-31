@@ -1,80 +1,114 @@
 // The main screens: Home, Milk, Clothes, House help and Lists.
-import { addDays, milkBill, monthOf, nextService, num, salaryFor, today } from './calc.js';
+import { addDays, milkBill, milkByVendor, monthOf, nextService, num, salaryFor, sameName, today } from './calc.js';
 import { naturalId } from './schema.js';
 import { button, calendar, chip, empty, h, icon, longDay, monthName, openDialog, openForm, section, shortDay, toast, tryTo } from './ui.js';
-import { KINDS, openRecord, payBill, phoneLinks } from './records.js';
+import { KINDS, openRecord, owedList, payBill, phoneLinks } from './records.js';
 
 const byDate = (field) => (a, b) => (a[field] || '9999').localeCompare(b[field] || '9999');
 export const stat = (label, value, strong) => h('div', { class: strong ? 'stat strong' : 'stat' }, h('span', {}, label), h('b', {}, value));
 
 /* ---------- Milk ---------- */
 
-function usualMilk({ store }) {
-  const s = store.get('settings-family') || {};
-  const last = store.all('milk').filter((r) => !r.skipped).sort(byDate('date')).at(-1) || {};
-  return { litres: s.milkLitres || last.litres || '', price: s.milkPrice || last.price || '' };
+const vendorsOf = ({ store }) => store.all('vendors').filter((v) => v.service === 'Milk').sort((a, b) => a.name.localeCompare(b.name));
+
+// What a new entry starts with: the vendor's usual, or the last amount written down.
+function usualMilk({ store }, vendor) {
+  const s = (vendor ? vendor : store.get('settings-family')) || {};
+  const last = store.all('milk').filter((r) => !r.skipped && (r.vendorId || '') === (vendor?.id || '')).sort(byDate('date')).at(-1) || {};
+  return {
+    vendorId: vendor?.id || '', vendor: vendor?.name || '', slot: vendor?.slot || 'Morning',
+    litres: (vendor ? s.litres : s.milkLitres) || last.litres || '', price: (vendor ? s.price : s.milkPrice) || last.price || '',
+  };
 }
 
-// Saving under a different day or time moves the record instead of copying it.
+// Saving under a different day, time or vendor moves the record instead of copying it.
 async function saveMilk(store, values, old) {
   const id = naturalId('milk', values);
   const there = store.get(id);
-  if (there && there.id !== old?.id && !confirm(`${values.slot} milk is already written down for ${shortDay(values.date)}, by ${there.by || 'someone'}. Replace it?`)) return false;
+  if (there && there.id !== old?.id && !confirm(`${values.slot} milk${values.vendor ? ` from ${values.vendor}` : ''} is already written down for ${shortDay(values.date)}, by ${there.by || 'someone'}. Replace it?`)) return false;
   if (!await tryTo(() => store.save('milk', values), 'Milk saved')) return false;
   if (old && old.id !== id) await tryTo(() => store.remove(old.id));
 }
 
 function milkForm(ctx, values, old) {
-  openForm(old ? 'Change milk entry' : 'Add milk', [
+  const names = new Map(vendorsOf(ctx).map((v) => [v.id, v.name]));
+  // An entry may name a vendor who was since removed, or none at all.
+  const choices = old && !names.has(old.vendorId) ? [[old.vendorId || '', old.vendor || 'Not set'], ...names] : [...names];
+  openForm(old ? 'Change milk entry' : `Add milk${values.vendor ? ` from ${values.vendor}` : ''}`, [
+    old && names.size > 0 && { name: 'vendorId', label: 'Vendor', type: 'choice', options: choices },
     { name: 'date', label: 'Date', type: 'date', required: true },
     { name: 'slot', label: 'When', type: 'choice', options: ['Morning', 'Evening'] },
     { name: 'litres', label: 'Litres', type: 'num' },
     { name: 'price', label: 'Price per litre', type: 'num' },
     { name: 'skipped', label: 'No milk came', type: 'bool' },
     { name: 'note', label: 'Note', type: 'text' },
-  ], values, {
+  ].filter(Boolean), values, {
     by: old?.by,
     onsave: (v) => {
       if (!v.skipped && !(v.litres > 0 && v.price !== '')) { toast('Fill in litres and price, or tick "No milk came".'); return false; }
       if (v.skipped) v.litres = 0;
-      return saveMilk(ctx.store, v, old);
+      const vendorId = v.vendorId ?? values.vendorId ?? '';
+      const vendor = names.get(vendorId) || (vendorId === (values.vendorId || '') ? values.vendor : '') || '';
+      return saveMilk(ctx.store, { ...v, vendorId, vendor }, old);
     },
     ondelete: old && (() => tryTo(() => ctx.store.remove(old.id), 'Deleted')),
   });
 }
 
 const milkText = (r) => (r.skipped ? 'No milk' : `${r.litres} L`);
+const vendorName = (ctx, r) => ctx.store.get(r.vendorId)?.name || r.vendor;
 
 function milkDay(ctx, day) {
   const list = ctx.store.all('milk').filter((r) => r.date === day);
-  const fresh = (slot) => milkForm(ctx, { date: day, slot, ...usualMilk(ctx) });
-  if (!list.length) return fresh('Morning');
+  const vendors = vendorsOf(ctx);
+  const from = (vendor) => list.filter((r) => (r.vendorId || '') === (vendor?.id || ''));
+  const fresh = (vendor) => {
+    const usual = usualMilk(ctx, vendor);
+    if (from(vendor).some((r) => r.slot === usual.slot)) usual.slot = usual.slot === 'Morning' ? 'Evening' : 'Morning';
+    milkForm(ctx, { date: day, ...usual });
+  };
+  const sources = vendors.length ? vendors : [undefined];
+  if (!list.length && sources.length === 1) return fresh(sources[0]);
   const dialog = openDialog(longDay(day), h('div', {},
     list.map((r) => h('button', { type: 'button', class: 'row', onclick: () => { dialog.close(); milkForm(ctx, r, r); } },
-      h('div', {}, h('strong', {}, `${r.slot || 'Milk'}: ${milkText(r)}`), h('small', {}, [r.note, r.by && `added by ${r.by}`].filter(Boolean).join(', '))),
+      h('div', {}, h('strong', {}, `${vendorName(ctx, r) || r.slot || 'Milk'}: ${milkText(r)}`), h('small', {}, [vendorName(ctx, r) && r.slot, r.note, r.by && `added by ${r.by}`].filter(Boolean).join(', '))),
       !r.skipped && h('b', {}, ctx.money(num(r.litres) * num(r.price))))),
-    ['Morning', 'Evening'].filter((s) => !list.some((r) => r.slot === s)).map((s) => button(`Add ${s.toLowerCase()} milk`, () => { dialog.close(); fresh(s); }))));
+    sources.filter((v) => from(v).length < 2).map((v) => button(v ? `Add milk from ${v.name}` : `Add ${from(v)[0]?.slot === 'Morning' ? 'evening' : 'morning'} milk`, () => { dialog.close(); fresh(v); }))));
 }
 
 function milkToday(ctx) {
   const day = today();
-  const list = ctx.store.all('milk').filter((r) => r.date === day);
-  if (list.length) {
-    return h('button', { type: 'button', class: 'row', onclick: () => milkDay(ctx, day) },
-      h('div', {}, h('strong', {}, list.map((r) => `${r.slot}: ${milkText(r)}`).join(', '))), chip('Change'));
-  }
-  const usual = usualMilk(ctx);
-  const known = usual.litres && usual.price;
-  const quick = (extra) => tryTo(() => ctx.store.save('milk', { date: day, slot: 'Morning', skipped: false, note: '', ...usual, ...extra }), 'Milk saved');
-  return h('div', { class: 'btns' },
-    button(known ? `Got ${usual.litres} L` : 'Add milk', () => (known ? quick() : milkDay(ctx, day)), 'main'),
-    known && button('Other amount', () => milkDay(ctx, day)),
-    button('No milk', () => quick({ skipped: true, litres: 0 })));
+  const all = ctx.store.all('milk').filter((r) => r.date === day);
+  const vendors = vendorsOf(ctx);
+  const known = new Set(vendors.map((v) => v.id));
+  const others = all.filter((r) => !known.has(r.vendorId));
+  const row = (list, name) => h('button', { type: 'button', class: 'row', onclick: () => milkDay(ctx, day) },
+    h('div', {}, h('strong', {}, name || list.map((r) => `${r.slot}: ${milkText(r)}`).join(', ')), name && h('small', {}, list.map((r) => `${r.slot}: ${milkText(r)}`).join(', '))), chip('Change'));
+  const ask = (vendor) => {
+    const usual = usualMilk(ctx, vendor);
+    const ready = usual.litres && usual.price;
+    const form = () => milkForm(ctx, { date: day, ...usual });
+    const quick = (extra) => tryTo(() => ctx.store.save('milk', { date: day, skipped: false, note: '', ...usual, ...extra }), 'Milk saved');
+    return h('div', { class: 'btns', role: 'group', 'aria-label': vendor?.name },
+      button(ready ? `Got ${usual.litres} L` : 'Add milk', () => (ready ? quick() : form()), 'main'),
+      ready && button('Other amount', form),
+      button('No milk', () => quick({ skipped: true, litres: 0 })));
+  };
+  if (!vendors.length) return all.length ? row(all) : ask();
+  return [
+    vendors.map((v) => {
+      const list = all.filter((r) => r.vendorId === v.id);
+      return list.length ? row(list, v.name) : h('div', { class: 'item vendor' }, h('strong', {}, v.name), ask(v));
+    }),
+    others.length > 0 && row(others, others[0].vendor || 'Vendor not set'),
+  ].flat().filter(Boolean);
 }
 
 export function milk(ctx) {
   const all = ctx.store.all('milk');
-  const bill = milkBill(all, ctx.state.month);
+  const vendors = vendorsOf(ctx);
+  const { month } = ctx.state;
+  const bill = milkBill(all, month);
   const mark = (day) => {
     const list = all.filter((r) => r.date === day);
     if (!list.length) return null;
@@ -84,9 +118,17 @@ export function milk(ctx) {
   };
   return [
     h('h1', {}, 'Milk'),
-    ctx.state.month === monthOf(today()) && milkToday(ctx),
-    calendar(ctx.state.month, mark, (day) => milkDay(ctx, day), ctx.setMonth),
-    h('div', { class: 'stats' }, stat('Litres', bill.litres), stat('Days', bill.days), stat('No milk', bill.skipped), stat('Bill', ctx.money(bill.amount), true)),
+    month === monthOf(today()) && milkToday(ctx),
+    calendar(month, mark, (day) => milkDay(ctx, day), ctx.setMonth),
+    h('div', { class: 'stats' }, stat('Litres', bill.litres), stat('Days', bill.days), stat('No milk', bill.skipped), stat(vendors.length > 1 ? 'Total bill' : 'Bill', ctx.money(bill.amount), true)),
+    vendors.length > 0 && section(`Bill for each vendor, ${monthName(month)}`, milkByVendor(all, vendors, month).map((v) => h('div', { class: 'row plain' },
+      h('div', {}, h('strong', {}, v.name), h('small', {}, `${v.litres} L over ${v.days} ${v.days === 1 ? 'day' : 'days'}${v.skipped ? `, no milk ${v.skipped}` : ''}`)), h('b', {}, ctx.money(v.amount))))),
+    section('Milk vendors',
+      vendors.length ? vendors.map((v) => h('div', { class: 'item' },
+        h('button', { type: 'button', class: 'row', onclick: () => openRecord(ctx, 'vendors', v) },
+          h('div', {}, h('strong', {}, v.name), h('small', {}, [v.litres && `${v.litres} L`, v.price && `${ctx.money(v.price)} a litre`, v.slot].filter(Boolean).join(', '))), chip('Edit')),
+        phoneLinks(v))) : empty('Add your vendors to get a separate bill for each one.'),
+      button('Add vendor', () => openRecord(ctx, 'vendors', null, { service: 'Milk' }))),
   ];
 }
 
@@ -113,6 +155,7 @@ export function clothes(ctx) {
   return [
     h('div', { class: 'title' }, h('h1', {}, 'Clothes'), button('Add', () => openRecord(ctx, 'laundry'), 'main')),
     h('div', { class: 'stats' }, stat('Pieces out', out.reduce((s, r) => s + outstanding(r), 0)), stat('To pay', ctx.money(owed), true)),
+    owedList(ctx, all, []),
     section('Out now', out.length ? out.map((r) => clothesRow(ctx, r)) : empty('Nothing is out for cleaning or washing.')),
     back.length > 0 && section('Back home', back.slice(0, 50).map((r) => clothesRow(ctx, r))),
   ];
@@ -224,13 +267,60 @@ export function lists(ctx) {
     section('Groceries',
       quickAdd('Add', [{ name: 'item', placeholder: 'Item', 'aria-label': 'Grocery item', enterkeyhint: 'done' }, { name: 'qty', placeholder: 'How much', 'aria-label': 'Quantity', class: 'small' }],
         (v) => ctx.store.save('groceries', { ...v, done: false })),
-      groceries.length ? groceries.map((r) => tickRow(ctx, 'groceries', r, r.item, r.qty)) : empty('Nothing to buy.'),
+      groceries.length ? groceries.map((r) => tickRow(ctx, 'groceries', r, r.item, [r.qty, r.vendor].filter(Boolean).join(', '))) : empty('Nothing to buy.'),
       groceries.some((r) => r.done) && button('Remove ticked', () => clearDone(ctx, 'groceries'))),
     section('To-do',
       quickAdd('Add', [{ name: 'task', placeholder: 'What needs doing', 'aria-label': 'Task' }, { name: 'assignee', placeholder: 'Who', 'aria-label': 'Who will do it', class: 'small' }],
         (v) => ctx.store.save('todos', { ...v, dueOn: '', note: '', done: false })),
       todos.length ? todos.map((r) => todoRow(ctx, r)) : empty('Nothing to do.'),
       todos.some((r) => r.done) && button('Remove ticked', () => clearDone(ctx, 'todos'))),
+  ];
+}
+
+/* ---------- Meals ---------- */
+
+const MEALS = ['Breakfast', 'Lunch', 'Dinner'];
+
+function mealForm(ctx, day, slot) {
+  const { store } = ctx;
+  const id = naturalId('meals', { date: day, slot });
+  const old = store.get(id);
+  const seen = (field) => [...new Set(store.all('meals').map((m) => m[field]).filter(Boolean))].sort();
+  openForm(`${slot}, ${longDay(day)}`, [
+    { name: 'dish', label: 'What to make', type: 'text', required: true, suggest: seen('dish') },
+    { name: 'cook', label: 'Who will cook', type: 'text', suggest: [...new Set([...store.all('helpers').map((p) => p.name), ...seen('cook')])] },
+    { name: 'note', label: 'Note', type: 'text' },
+    { name: 'buy', label: 'Add to groceries', type: 'text', hint: 'Separate items with commas: paneer, cream' },
+  ], old || {}, {
+    by: old?.by,
+    onsave: ({ buy, ...v }) => tryTo(async () => {
+      await store.save('meals', { ...v, date: day, slot });
+      const listed = new Set(store.all('groceries').filter((g) => !g.done).map((g) => sameName(g.item)));
+      for (const item of buy.split(',').map((x) => x.trim()).filter(Boolean)) {
+        if (listed.has(sameName(item))) continue;
+        listed.add(sameName(item));
+        await store.save('groceries', { item, qty: '', vendor: '', done: false });
+      }
+    }, buy ? 'Saved, and groceries updated' : 'Saved'),
+    ondelete: old && (() => tryTo(() => store.remove(id), 'Deleted')),
+  });
+}
+
+const mealRows = (ctx, day) => MEALS.map((slot) => {
+  const m = ctx.store.get(naturalId('meals', { date: day, slot }));
+  return h('button', { type: 'button', class: 'row meal', onclick: () => mealForm(ctx, day, slot) },
+    h('div', {}, h('small', {}, slot), m ? h('strong', {}, m.dish) : h('span', { class: 'empty' }, 'Not decided'), m && (m.cook || m.note) && h('small', {}, [m.cook, m.note].filter(Boolean).join(', '))),
+    chip(m ? 'Change' : 'Add'));
+});
+
+export function meals(ctx) {
+  const start = addDays(today(), ctx.state.week * 7);
+  const move = (n) => ctx.setState({ week: ctx.state.week + n });
+  return [
+    h('a', { class: 'back', href: '#/' }, '‹ Home'),
+    h('h1', {}, 'Meals'),
+    h('div', { class: 'btns' }, button('Earlier week', () => move(-1)), ctx.state.week !== 0 && button('This week', () => ctx.setState({ week: 0 })), button('Next week', () => move(1))),
+    Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((day) => section(day === today() ? `Today, ${longDay(day)}` : longDay(day), h('div', { class: 'item' }, mealRows(ctx, day)))),
   ];
 }
 
@@ -254,6 +344,7 @@ export function home(ctx) {
   return [
     h('div', { class: 'leaf' }, h('b', {}, Number(now.slice(8))), h('div', {}, h('h1', {}, longDay(now).split(',')[0].split(' ')[0]), h('span', {}, monthName(monthOf(now))))),
     section('Milk today', milkToday(ctx)),
+    section('Meals today', h('div', { class: 'item' }, mealRows(ctx, now)), h('a', { class: 'btn', href: '#/meals' }, 'Plan the week')),
     section('House help today', people.length ? people : h('a', { class: 'row', href: '#/help' }, h('span', {}, 'Add the people who work at home'), chip('Add'))),
     dueClothes.length > 0 && section('Clothes due back', dueClothes.map((r) => clothesRow(ctx, r))),
     bills.length > 0 && section('Bills due', bills.map((b) => h('div', { class: 'item' },
@@ -264,7 +355,7 @@ export function home(ctx) {
       todos.length > 5 && h('a', { class: 'btn', href: '#/lists' }, `See all ${todos.length}`)),
     toBuy > 0 && h('a', { class: 'row', href: '#/lists' }, h('strong', {}, 'Groceries'), chip(`${toBuy} to buy`)),
     section('More records', h('div', { class: 'tiles' },
-      ['contacts', 'bills', 'deliveries', 'appliances', 'expenses'].map((k) => h('a', { href: `#/${k}` }, KINDS[k].title)),
+      ['vendors', 'contacts', 'bills', 'deliveries', 'appliances', 'expenses'].map((k) => h('a', { href: `#/${k}` }, KINDS[k].title)),
       h('a', { href: '#/summary' }, 'Monthly summary'), h('a', { href: '#/settings' }, 'Settings and family'))),
   ];
 }

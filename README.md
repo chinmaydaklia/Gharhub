@@ -1,7 +1,8 @@
 # Ghar: household records for the whole family
 
 Milk, dry cleaning and washing, house help attendance and salary, phone numbers,
-groceries, to-dos, bills, gas and water, appliances and expenses. It works on
+meals, groceries, to-dos, bills, gas and water, appliances and expenses, with as many
+vendors as you like. It works on
 Android and iPhone, opens without internet, and keeps everything in your own
 Google Sheet.
 
@@ -70,4 +71,5 @@ Never put your family code, invite link or web app URL in this repository.
     npm run stamp   # after any change in public/, so phones fetch it
 
 After changing `server/Code.gs`, use **Deploy > Manage deployments > Edit > New
-version**, which keeps the same address.
+version**, which keeps the same address. If the app says the script is an older version,
+do this with the newest `Code.gs`; entries wait safely on the phones until then.

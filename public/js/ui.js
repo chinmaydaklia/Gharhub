@@ -129,12 +129,18 @@ export function openForm(title, fields, values, { onsave, ondelete, by, saveLabe
     busy = true;
     try { if (await work() !== false) dialog.close(); } finally { busy = false; }
   };
-  const form = h('form', { onsubmit: (e) => { e.preventDefault(); guard(() => onsave(readForm(form, fields))); } },
-    fields.map((f) => field(f, values[f.name])),
+  const parts = fields.map((f) => field(f, values[f.name]));
+  const showOnlyWhatApplies = () => {
+    const now = readForm(form, fields);
+    fields.forEach((f, i) => { if (f.when) parts[i].hidden = !f.when(now); });
+  };
+  const form = h('form', { onchange: () => showOnlyWhatApplies(), onsubmit: (e) => { e.preventDefault(); guard(() => onsave(readForm(form, fields))); } },
+    parts,
     by && h('p', { class: 'by' }, `Added by ${by}`),
     h('div', { class: 'actions' },
       ondelete && button('Delete', () => { if (confirm('Delete this for everyone?')) guard(ondelete); }, 'danger'),
       h('button', { class: 'btn main' }, saveLabel)));
+  showOnlyWhatApplies();
   const dialog = openDialog(title, form);
   return dialog;
 }
