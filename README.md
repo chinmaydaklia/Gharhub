@@ -26,9 +26,11 @@ The script answers only to requests that carry your family code.
 ### 2. Put the app online
 The app is the `public` folder. It holds none of your data or codes.
 
-- **GitHub Pages:** in this repository open **Settings > Pages** and set **Source** to
-  **GitHub Actions**. Every change to `main` is then tested and put online. If the first
-  run failed because Pages was off, open **Actions > Publish app > Run workflow**.
+- **GitHub Pages:** in **Settings > Pages**, set **Source** to **Deploy from a branch**,
+  pick `main` and `/ (root)`. The app is then at `https://<name>.github.io/<repository>/public/`,
+  and the shorter address without `public/` sends people there. Do not change these
+  settings later: phones that installed the app would lose it. Run the tests before
+  changing the published branch, because every change to it goes online.
 - **Any other host** with an `https://` address: upload the contents of `public`.
 
 Never put your family code, invite link or web app URL in this repository.
